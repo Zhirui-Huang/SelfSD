@@ -40,6 +40,8 @@ class CUDAGraphModelWrapper:
         assert self.model.kv_cache is not None
 
         self.graph_runners = defaultdict(list)
+        self.graph_runners_draft = defaultdict(list)  # quantized draft variant
+        self._quantized = False
         self.eager_runner = _EagerModelRunner(model)
 
         self.captured_bsz: np.ndarray = None
@@ -49,6 +51,11 @@ class CUDAGraphModelWrapper:
         self.num_total_tokens: int = 0
         self.num_captured_tokens: int = 0
         self.num_padded_tokens: int = 0
+
+        # quantization path counters
+        self.num_graph_draft: int = 0   # graph replay with w_quant
+        self.num_graph_full: int = 0    # graph replay with w_full
+        self.num_eager_calls: int = 0   # eager fallback (no graph match)
 
     def eager_cuda_graph_mode(
         self,
@@ -106,6 +113,17 @@ class CUDAGraphModelWrapper:
     @torch.inference_mode()
     def capture(self, captured_args):
         logger.info(f"Capturing CUDA graphs for batch sizes: {captured_args}")
+
+        # Ensure QuantizedLinear uses a single fixed path during capture
+        try:
+            from serve.model.quantize import QuantizedLinear
+            QuantizedLinear._use_cuda_graph = True
+            self._quantized = any(
+                isinstance(m, QuantizedLinear) for m in self.model.modules()
+            )
+        except ImportError:
+            pass
+            
 
         torch.cuda.empty_cache()
         mem_size_start_capture: float = torch.cuda.memory_reserved() / 1e9
@@ -216,10 +234,21 @@ class CUDAGraphModelWrapper:
                 for _ in range(8):
                     self.eager_runner(**kwargs)
 
-                # Step 3, capture CUDA graph
+                # Step 3, capture CUDA graph (full-precision variant)
                 graph_runner = _CUDAGraphModelRunner(self.model)
                 graph_runner.capture(**kwargs)
                 self.graph_runners[batch_size].append(graph_runner)
+
+                # Step 4, capture draft-quantized variant (uses w_quant)
+                if self._quantized:
+                    from serve.model.quantize import QuantizedLinear
+                    QuantizedLinear._cuda_graph_draft_mode = True
+                    for _ in range(8):
+                        self.eager_runner(**kwargs)
+                    draft_runner = _CUDAGraphModelRunner(self.model)
+                    draft_runner.capture(**kwargs)
+                    self.graph_runners_draft[batch_size].append(draft_runner)
+                    QuantizedLinear._cuda_graph_draft_mode = False
 
                 mem_size_end_capture = torch.cuda.memory_reserved() / 1e9
                 mem_diff = mem_size_end_capture - mem_size_start_capture
@@ -230,6 +259,17 @@ class CUDAGraphModelWrapper:
 
         self.captured_bsz = np.array(list(self.graph_runners.keys()))
         self.captured_bsz.sort()  # sort, ascending
+
+        # Turn off capture-time flag so runtime eager fallback uses mask-based logic.
+        # Graph replay doesn't call QuantizedLinear.forward() at all — it replays
+        # captured CUDA ops directly, reading from the correct weight tensor (w_quant
+        # or w_full) baked into each graph.
+        try:
+            from serve.model.quantize import QuantizedLinear
+            QuantizedLinear._use_cuda_graph = False
+            QuantizedLinear._cuda_graph_draft_mode = False
+        except ImportError:
+            pass
 
         logger.info(f"CUDA graph construction finished.")
 
@@ -262,6 +302,25 @@ class CUDAGraphModelWrapper:
                 model_executor = self.graph_runners[padded_batch_size][
                     self.kv_cache.phase
                 ]
+
+                # Use draft-quantized graph when all tokens are draft
+                if (
+                    self._quantized
+                    and padded_batch_size in self.graph_runners_draft
+                ):
+                    from serve.model.quantize import QuantizedLinear
+                    if (
+                        QuantizedLinear._verify_mask is not None
+                        and not QuantizedLinear._has_verify_tokens
+                    ):
+                        model_executor = self.graph_runners_draft[
+                            padded_batch_size
+                        ][self.kv_cache.phase]
+                        self.num_graph_draft += 1
+                    else:
+                        self.num_graph_full += 1
+            else:
+                self.num_eager_calls += 1
 
         return model_executor(**kwargs)
 

@@ -153,6 +153,9 @@ class SpecScheduler(BaseScheduler):
         probs_tgt_tensor_ptrs = array.array("q")
 
         nvtx.range_push("Metadata collect")
+        _q_verify_mask_list = []
+        _q_has_verify = False
+        _q_has_draft = False
         for request in self.active_requests:
             # Handle verification mode specially
             if request.status == Request.ReqExecType.VERIFY:
@@ -194,6 +197,17 @@ class SpecScheduler(BaseScheduler):
                         request.len_kv_cache - num_tokens : request.len_kv_cache
                     ]
                 )
+                # Build verify mask for quantized mode
+                if self._quantized:
+                    _is_full_prec = request.status in (
+                        Request.ReqExecType.VERIFY,
+                        Request.ReqExecType.NORMAL,
+                    )
+                    _q_verify_mask_list.extend([_is_full_prec] * num_tokens)
+                    if _is_full_prec:
+                        _q_has_verify = True
+                    else:
+                        _q_has_draft = True
             token_indptr.append(token_indptr[-1] + num_tokens)
             pos_offsets.append(request.len_kv_cache - num_tokens)
 
@@ -261,6 +275,19 @@ class SpecScheduler(BaseScheduler):
         # pop useless metadata
         input_metadata_tensors.pop("all_kv_indices")
         input_metadata.pop("all_kv_indices")
+
+        # Append verify mask for quantized mode
+        if self._quantized and len(_q_verify_mask_list) > 0:
+            _q_all_verify = _q_has_verify and not _q_has_draft
+            input_metadata["has_verify_tokens"] = _q_has_verify
+            input_metadata["all_verify_tokens"] = _q_all_verify
+            if _q_all_verify:
+                # All tokens are full precision, no need to build GPU mask
+                pass
+            else:
+                input_metadata_tensors["verify_mask"] = torch.tensor(
+                    _q_verify_mask_list, dtype=torch.bool, device=self.model.device,
+                )
 
         return input_metadata, input_metadata_tensors
 

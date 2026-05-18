@@ -1,11 +1,11 @@
-antlr4-python3-runtime==4.11.1 # ! The version needs to be compatible with sympy.
+antlr4-python3-runtime # ! The version needs to be compatible with sympy.
 datasets
-flash_attn
+# flash_attn
 Pebble
 python_dateutil
 
 # math_eval
-sympy==1.12
+sympy
 timeout-decorator
 torch
 tqdm

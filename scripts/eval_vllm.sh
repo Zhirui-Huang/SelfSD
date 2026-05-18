@@ -9,12 +9,13 @@ cd eval/benchmarks
 
 export PYTHONOPTIMIZE=1
 export ENABLE_INTRA_NODE_COMM=1
+export VLLM_DISABLE_COMPILE_CACHE=1
 
 # Models to evaluate (3 models)
 MODELS=(
   "Qwen/Qwen3-1.7B"
-  "Qwen/Qwen3-8B"
-  "Qwen/Qwen3-14B"
+  # "Qwen/Qwen3-8B"
+  # "Qwen/Qwen3-14B"
 )
 
 # Datasets to evaluate (3 datasets)

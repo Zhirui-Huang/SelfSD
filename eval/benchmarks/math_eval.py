@@ -265,6 +265,21 @@ def parse_args():
         help="Print detailed debugging information for specgen",
     )
     parser.add_argument(
+        "--quantize",
+        "--specgen_quantize",
+        dest="specgen_quantize",
+        action="store_true",
+        help="Enable W4A16 quantized speculative decoding (draft uses INT4 weights, verify uses full precision).",
+    )
+    parser.add_argument(
+        "--quant_group_size",
+        "--specgen_quant_group_size",
+        dest="specgen_quant_group_size",
+        type=int,
+        default=128,
+        help="Group size for INT4 weight quantization (default: 128).",
+    )
+    parser.add_argument(
         "--perf_sim",
         "--specgen_perf_sim",
         dest="specgen_perf_sim",
@@ -440,6 +455,13 @@ def parse_args():
         type=int,
         default=1,
         help="Block size for self-spec ngram (default: 1, disables prefix caching)",
+    )
+
+    # vLLM torch profiler
+    parser.add_argument(
+        "--vllm_enable_torch_profiler",
+        action="store_true",
+        help="Enable torch profiler for vLLM inference. Requires VLLM_TORCH_PROFILER_DIR and VLLM_CUSTOM_SCOPES_FOR_PROFILING=1 env vars.",
     )
 
     args = parser.parse_args()
@@ -1018,6 +1040,11 @@ def main(llm, tokenizer, data_name, args):
         # get all outputs
         prompts = [item[1] for item in current_prompts]
         if args.use_vllm:
+            # Start torch profiler if enabled (first epoch only to avoid huge traces)
+            if getattr(args, 'vllm_enable_torch_profiler', False) and epoch == 0:
+                print("[Profiler] Starting torch profiler for this epoch...")
+                llm.start_profile()
+
             time_engine_phase_start = time.time()
             vllm_outputs = llm.generate(
                 prompts,
@@ -1030,6 +1057,12 @@ def main(llm, tokenizer, data_name, args):
                 ),
             )
             engine_time_s += time.time() - time_engine_phase_start
+
+            # Stop torch profiler if enabled (first epoch only)
+            if getattr(args, 'vllm_enable_torch_profiler', False) and epoch == 0:
+                print("[Profiler] Stopping torch profiler. Writing traces...")
+                llm.stop_profile()
+                print("[Profiler] Traces saved to $VLLM_TORCH_PROFILER_DIR")
 
             # Sort by request_id and accumulate token counts from vLLM outputs
             vllm_outputs = sorted(vllm_outputs, key=lambda x: int(x.request_id))
@@ -1094,6 +1127,8 @@ def main(llm, tokenizer, data_name, args):
                 vanilla_attn=args.specgen_vanilla_attn,
                 dataset_name=data_name,
                 enable_torch_profiler=args.specgen_enable_torch_profiler,
+                quantize=args.specgen_quantize,
+                quant_group_size=args.specgen_quant_group_size,
             )
             engine_time_s += time.time() - time_engine_phase_start
 

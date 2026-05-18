@@ -54,6 +54,8 @@ class BaseScheduler:
             temperature=self.temperature,
             is_greedy_sampling=(self.temperature == 0.0),
         )
+        self._quantized = kwargs.get("quantize", False)
+        self._cuda_graph = kwargs.get("enable_cuda_graph", False)
 
         # init profiler
         self.prof = Profiler(
@@ -557,6 +559,16 @@ class BaseScheduler:
             input_metadata, input_metadata_tensors = self.prepare_forward_inputs()
             nvtx.range_pop()
 
+            # Extract verify mask for quantized mode before passing to model
+            _q_verify_mask = None
+            _q_has_verify = False
+            _q_all_verify = False
+            if self._quantized and input_metadata is not None:
+                _q_verify_mask = input_metadata_tensors.pop("verify_mask", None)
+                _q_has_verify = input_metadata.pop("has_verify_tokens", False)
+                _q_all_verify = input_metadata.pop("all_verify_tokens", False)
+            
+
             if input_metadata is not None:
                 # Feed in input metadata if input_metadata is not None
                 self.model.register_input(**input_metadata_tensors)
@@ -597,6 +609,11 @@ class BaseScheduler:
 
                 nvtx.range_push("Forward pass")
                 # New cuda stream for async on
+                # Set verify mask for quantized mode
+                if self._quantized:
+                    from serve.model.quantize import QuantizedLinear
+                    # print(f"Setting verify mask for quantized mode: {_q_verify_mask}, has_verify: {_q_has_verify}, all_verify: {_q_all_verify}")
+                    QuantizedLinear.set_verify_mask(_q_verify_mask, _q_has_verify, _q_all_verify)
                 with (
                     torch.cuda.stream(stream_forward)
                     if self.async_on
@@ -692,6 +709,12 @@ class BaseScheduler:
             nvtx.range_pop()
 
         pbar.close()
+
+        # Dump quantization path statistics if enabled
+        if self._quantized:
+            from serve.model.quantize import QuantizedLinear
+            QuantizedLinear.dump_stats()
+
         # Sort completed requests by request_id
         completed_requests.sort(key=lambda x: x.request_id)
 

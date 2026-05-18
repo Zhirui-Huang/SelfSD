@@ -9,18 +9,20 @@ cd eval/benchmarks
 
 export PYTHONOPTIMIZE=1
 export ENABLE_INTRA_NODE_COMM=1
+export VLLM_DISABLE_COMPILE_CACHE=1
+
 
 MODELS=(
   "Qwen/Qwen3-1.7B"
   "Qwen/Qwen3-8B"
-  "Qwen/Qwen3-14B"
+  # "Qwen/Qwen3-14B"
 )
 
 # One draft model per base model (same order as MODELS)
 DRAFT_MODELS=(
   "AngelSlim/Qwen3-1.7B_eagle3"
   "AngelSlim/Qwen3-8B_eagle3"
-  "AngelSlim/Qwen3-14B_eagle3"
+  # "AngelSlim/Qwen3-14B_eagle3"
 )
 
 DATASETS=(
@@ -49,12 +51,12 @@ for idx in "${!MODELS[@]}"; do
     *"1.7B"*)
       TP_RANKS=1
       VLLM_GPU_MEMORY_UTILIZATION=0.88
-      export CUDA_VISIBLE_DEVICES="0"
+      export CUDA_VISIBLE_DEVICES="2"
       ;;
     *"8B"*)
       TP_RANKS=2
       VLLM_GPU_MEMORY_UTILIZATION=0.85
-      export CUDA_VISIBLE_DEVICES="0,1"
+      export CUDA_VISIBLE_DEVICES="2,3"
       ;;
     *"14B"*)
       TP_RANKS=4

@@ -3,6 +3,22 @@
 # set -euo pipefail
 
 # Run SpecGen baseline on 3 models × 3 datasets using eval/benchmarks/math_eval.py.
+# Usage: CUDA_VISIBLE_DEVICES=0,1 bash eval_specgen.sh
+#   or:  bash eval_specgen.sh --gpus 0,1
+
+# Parse --gpus argument
+GPUS_ARG=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --gpus)
+      GPUS_ARG="$2"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
 
 cd eval/benchmarks
 
@@ -10,16 +26,16 @@ export PYTHONOPTIMIZE=1
 export ENABLE_INTRA_NODE_COMM=1
 
 MODELS=(
-  "Qwen/Qwen3-1.7B"
+  # "Qwen/Qwen3-1.7B"
   "Qwen/Qwen3-8B"
-  "Qwen/Qwen3-14B"
+  # "Qwen/Qwen3-14B"
 )
 
 # Datasets to evaluate
 DATASETS=(
   "aime24"
-  "livecodebench"
-  "olympiadbench"
+  # "livecodebench"
+  # "olympiadbench"
 )
 
 PROMPT_TYPE="qwen3-math-thinking"
@@ -47,16 +63,26 @@ for model in "${MODELS[@]}"; do
     *"1.7B"*)
       TP_RANKS=1
       MEM_FRACTION=0.88
+      DEFAULT_GPUS="4"
       ;;
     *"8B"*)
       TP_RANKS=2
       MEM_FRACTION=0.85
+      DEFAULT_GPUS="4,5"
       ;;
     *"14B"*)
       TP_RANKS=4
       MEM_FRACTION=0.85
+      DEFAULT_GPUS="0,1,2,3"
       ;;
   esac
+
+  # GPU selection priority: --gpus arg > CUDA_VISIBLE_DEVICES env > per-model default
+  if [[ -n "${GPUS_ARG}" ]]; then
+    export CUDA_VISIBLE_DEVICES="${GPUS_ARG}"
+  elif [[ -z "${CUDA_VISIBLE_DEVICES:-}" ]]; then
+    export CUDA_VISIBLE_DEVICES="${DEFAULT_GPUS}"
+  fi
 
   for data_name in "${DATASETS[@]}"; do
     # Per-dataset repeat count

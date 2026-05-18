@@ -51,7 +51,8 @@ class KVPool:
         self.page_size = page_size
         self.device = device
         self.vocab_size = config.vocab_size  # for draft probs
-
+        gpu_mem = torch.cuda.memory_allocated() / 1024**2
+        logger.info(f"Allocated GPU memory before quant: {gpu_mem} MB")
         self._physical_mem_gpu = torch.empty(
             (
                 self.num_layers,
@@ -304,6 +305,14 @@ class Transformer(nn.Module):
         for layer_idx, b in enumerate(self.layers):
             b.self_attn.kv_cache = kv_pool
             b.self_attn.layer_idx = layer_idx
+
+    def quantize_weights(self, group_size: int = 128):
+        """Replace linear layers in all transformer blocks with W4A16 QuantizedLinear."""
+        for block in self.layers:
+            block.self_attn.quantize_weights(group_size)
+            block.mlp.quantize_weights(group_size)
+        torch.cuda.empty_cache()
+        logger.info(f"Quantized all transformer blocks (group_size={group_size})")
 
     def forward(self, idx: torch.Tensor) -> torch.Tensor:
         assert hasattr(self, "kv_cache"), "KVPool not attached"
@@ -621,6 +630,17 @@ class Attention(nn.Module):
         del self.k_proj
         del self.v_proj
 
+    def quantize_weights(self, group_size: int = 128):
+        from serve.model.quantize import QuantizedLinear
+
+        if hasattr(self, "wqkv"):
+            self.wqkv = QuantizedLinear.from_linear(self.wqkv, group_size)
+        else:
+            self.q_proj = QuantizedLinear.from_linear(self.q_proj, group_size)
+            self.k_proj = QuantizedLinear.from_linear(self.k_proj, group_size)
+            self.v_proj = QuantizedLinear.from_linear(self.v_proj, group_size)
+        self.o_proj = QuantizedLinear.from_linear(self.o_proj, group_size)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         seqlen, _ = x.shape
 
@@ -702,6 +722,16 @@ class FeedForward(nn.Module):
         # clean memory
         del self.gate_proj
         del self.up_proj
+
+    def quantize_weights(self, group_size: int = 128):
+        from serve.model.quantize import QuantizedLinear
+
+        if hasattr(self, "w12"):
+            self.w12 = QuantizedLinear.from_linear(self.w12, group_size)
+        else:
+            self.gate_proj = QuantizedLinear.from_linear(self.gate_proj, group_size)
+            self.up_proj = QuantizedLinear.from_linear(self.up_proj, group_size)
+        self.down_proj = QuantizedLinear.from_linear(self.down_proj, group_size)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if hasattr(self, "w12"):

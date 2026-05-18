@@ -158,6 +158,8 @@ def run_inference(
     vanilla_attn: bool = False,
     dataset_name: str = "unknown",
     enable_torch_profiler: bool = False,
+    quantize: bool = False,
+    quant_group_size: int = 128,
 ):
     # Ensure logging is configured for library use
     if not logging.getLogger().hasHandlers():
@@ -287,6 +289,7 @@ def run_inference(
         "temperature": temperature,
         "enable_torch_profiler": enable_torch_profiler,
         "profiler_result_dir": result_dir,
+        "quantize": quantize,
     }
 
     additional_args = {
@@ -323,6 +326,15 @@ def run_inference(
                 )
                 # config is updated according to sharding policy
                 model_config = model.config
+            logger.info(f"Model: {model}")
+            gpu_mem = torch.cuda.memory_allocated() / 1024**2
+            logger.info("Allocated GPU memory before quant:", gpu_mem, "MB")
+            # quantize weights (after TP sharding + merge)
+            if quantize:
+                with ctx_log(tag="weight quantization (W4A16)", enable_timing=True):
+                    model.quantize_weights(group_size=quant_group_size)
+            gpu_mem = torch.cuda.memory_allocated() / 1024**2
+            logger.info("Allocated GPU memory after quant:", gpu_mem, "MB")
 
             # init kv_cache_class
             kv_cache_class = dispatch_str_to_cache_ptr(kv_cache)
@@ -461,6 +473,21 @@ def run_inference(
                 ],
             ]
         )
+        # Add quantized graph selection stats
+        if hasattr(model, "num_graph_draft") and model._quantized:
+            total_q = model.num_graph_draft + model.num_graph_full + model.num_eager_calls
+            table.extend(
+                [
+                    ["Quant Graph Draft (w_quant)", model.num_graph_draft],
+                    ["Quant Graph Full (w_full)", model.num_graph_full],
+                    ["Quant Eager Fallback", model.num_eager_calls],
+                    [
+                        "Quant Draft Ratio",
+                        f"{model.num_graph_draft / max(total_q, 1) * 100:.2f}%",
+                    ],
+                ]
+            )
+
     else:
         table.extend(
             [
