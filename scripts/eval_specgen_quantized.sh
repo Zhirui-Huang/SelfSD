@@ -5,8 +5,8 @@
 #   or:  bash eval_specgen_quantized.sh --gpus 0
 
 # Activate conda environment
-eval "$(conda shell.bash hook)"
-conda activate test
+# eval "$(conda shell.bash hook)"
+# conda activate test
 
 # Parse --gpus argument
 GPUS_ARG=""
@@ -29,7 +29,7 @@ export ENABLE_INTRA_NODE_COMM=1
 
 MODELS=(
   "Qwen/Qwen3-1.7B"
-  "Qwen/Qwen3-8B"
+  # "Qwen/Qwen3-8B"
   # "Qwen/Qwen3-14B"
 )
 
@@ -70,12 +70,12 @@ for model in "${MODELS[@]}"; do
     *"1.7B"*)
       TP_RANKS=1
       MEM_FRACTION=0.8  # slightly lower due to quantization overhead (2x weights)
-      DEFAULT_GPUS="4,5"
+      DEFAULT_GPUS="0,1"
       ;;
     *"8B"*)
       TP_RANKS=2
       MEM_FRACTION=0.80
-      DEFAULT_GPUS="4,5"
+      DEFAULT_GPUS="0,1"
       ;;
     *"14B"*)
       TP_RANKS=4

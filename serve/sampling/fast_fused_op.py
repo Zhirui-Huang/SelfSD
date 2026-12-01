@@ -153,7 +153,7 @@ def _triton_fused_sampling_kernel(
                 q + row_id * q_row_stride + idx,
                 mask=mask,
                 other=-float("inf"),
-                cache_modifier=".cv",
+                # cache_modifier=".cv",
             )
             scores = yblk / qblk
 
